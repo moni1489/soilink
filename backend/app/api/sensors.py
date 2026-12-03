@@ -9,6 +9,7 @@ from app.core.db import get_db
 from app.models.reading import SensorReading
 from app.models.sensor import Sensor
 from app.schemas.reading import SensorReadingOut
+from app.services import demo_stream
 
 router = APIRouter(prefix="/api/sensors", tags=["sensors"])
 
@@ -91,6 +92,7 @@ def _set_eui(db: Session, sensor: Sensor, eui: Optional[str]):
 
 @router.get("", response_model=list[SensorOut])
 def list_sensors(field_id: Optional[str] = None, db: Session = Depends(get_db)):
+    demo_stream.fill(db)
     q = db.query(Sensor)
     if field_id:
         q = q.filter(Sensor.field_id == field_id)
@@ -113,6 +115,7 @@ def create_sensor(payload: SensorIn, db: Session = Depends(get_db)):
 
 @router.get("/{sensor_id}", response_model=SensorOut)
 def get_sensor(sensor_id: str, db: Session = Depends(get_db)):
+    demo_stream.fill(db)
     return _out(db, _get(db, sensor_id))
 
 
@@ -141,6 +144,7 @@ def delete_sensor(sensor_id: str, db: Session = Depends(get_db)):
 
 @router.get("/{sensor_id}/readings", response_model=list[SensorReadingOut])
 def sensor_readings(sensor_id: str, hours: int = 168, db: Session = Depends(get_db)):
+    demo_stream.fill(db)
     _get(db, sensor_id)
     since = datetime.now(timezone.utc) - timedelta(hours=min(hours, 24 * 365))
     return (
