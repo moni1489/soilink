@@ -35,5 +35,4 @@ Thumbs.db
 *.db
 *.sqlite
 
-# Large ML models
-backend/ml_models/
+# backend/ml_models/ — в репозитории: ~6 МБ, без них прод отдаёт пустые прогнозы почвы
