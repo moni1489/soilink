@@ -1,5 +1,6 @@
 """Self-check реестра датчиков и вебхука хаба: python test_sensors.py (на временной SQLite, рабочую базу не трогает)."""
 import os, sys, tempfile
+os.environ["DEMO_STREAM"] = "0"  # демо-датчик SL-DEMO сидит в f-1 и сбивает счёт
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/t.db"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fastapi import FastAPI
@@ -34,4 +35,10 @@ assert c.post("/api/readings/linkedge", json=p).json()["stored"]
 r = c.get("/api/sensors/SL-0001").json()["last_reading"]
 assert r["timestamp"].startswith("2026-10-16T11:00:00") and r["timestamp"].endswith(("Z", "+00:00")) and r["ph"] is None, r
 assert c.delete("/api/sensors/SL-0002").json()["deleted"] and c.get("/api/sensors/SL-0002").status_code == 404
+# пакет симулятора хаба проходит вебхук, EC возвращается в mS/cm
+from hub_sim import packet; from datetime import datetime, timezone
+hp = packet("24e124aabbcc0001", datetime.now(timezone.utc))
+assert c.post("/api/readings/linkedge", json=hp).json()["stored"]
+r = c.get("/api/sensors/SL-0001").json()["last_reading"]
+assert r["soil_moisture"] == hp["decoded_data"]["moisture_pct"] and abs(r["electrical_conductivity"] * 1000 - hp["decoded_data"]["ec_us_cm"]) < 1e-6, (r, hp)
 print("ok")

@@ -8,9 +8,6 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from app.models.reading import SensorReading
-from app.models.sensor import Sensor
-
 DEMO_ID = "SL-DEMO"
 STEP = timedelta(minutes=10)
 HISTORY = timedelta(days=7)
@@ -33,6 +30,9 @@ def reading_at(ts: datetime) -> dict:
 def fill(db: Session):
     if os.getenv("DEMO_STREAM", "1") != "1":
         return
+    # модели импортируем здесь: reading_at берёт симулятор хаба (hub_sim.py), ему база не нужна
+    from app.models.reading import SensorReading
+    from app.models.sensor import Sensor
     sensor = db.get(Sensor, DEMO_ID)
     if not sensor:
         sensor = Sensor(id=DEMO_ID, name="Теплица · грядка 1", field_id="f-1", model="демо-поток", depth_cm=15,
