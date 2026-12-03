@@ -48,6 +48,76 @@ function ConfidenceBar({ value, color }: { value: number; color: string }) {
   );
 }
 
+interface LabSnapshot {
+  predicted_nitrogen_g_kg?: number | null;
+  predicted_carbon_g_kg?: number | null;
+  predicted_moisture_pct?: number | null;
+  predicted_ph?: number | null;
+  prediction_intervals_90?: Record<string, number>;
+  satellite?: { smap_sm_surface?: number | null; ndvi?: number | null; ndvi_peak?: number | null };
+  moisture_source?: 'sensor' | 'satellite';
+  out_of_range_features?: string[];
+  in_training_domain?: boolean;
+  crop_features?: { ph?: number };
+}
+
+/** Оценки лабораторных свойств ± 90%-интервал, спутниковые входы и честные оговорки */
+function LabEstimates({ snapshot }: { snapshot: LabSnapshot }) {
+  const { t } = useTranslation();
+  const iv = snapshot.prediction_intervals_90 ?? {};
+  const rows = [
+    { key: 'nitrogen', label: t('ml.nitrogen'), v: snapshot.predicted_nitrogen_g_kg, unit: ` ${t('ml.gkg')}`, d: 2 },
+    { key: 'carbon', label: t('ml.carbon'), v: snapshot.predicted_carbon_g_kg, unit: ` ${t('ml.gkg')}`, d: 1 },
+    { key: 'moisture', label: t('ml.moisture'), v: snapshot.predicted_moisture_pct, unit: '%', d: 1 },
+    { key: 'ph', label: t('ml.calculatedPh'), v: snapshot.predicted_ph, unit: '', d: 2 },
+  ].filter(r => r.v != null);
+  if (!rows.length) return null;
+
+  const sensorPh = snapshot.crop_features?.ph;
+  const phGap = sensorPh != null && snapshot.predicted_ph != null && iv.ph != null
+    ? Math.abs(sensorPh - snapshot.predicted_ph) > iv.ph : false;
+  const sat = snapshot.satellite ?? {};
+  const outOfRange = snapshot.out_of_range_features ?? [];
+
+  return (
+    <div className="flex flex-col gap-3">
+      <span className="text-[9px] font-black uppercase tracking-[0.15em] text-[#1d1d1f]">{t('ml.labEstimates')}</span>
+      <div className="grid grid-cols-2 gap-2">
+        {rows.map(r => (
+          <div key={r.key} className="bg-[#f5f5f7] rounded-xl p-2.5">
+            <p className="text-[9px] font-bold text-[#86868b] uppercase tracking-wider">{r.label}</p>
+            <p className="text-[14px] font-bold font-data text-[#1d1d1f] mt-0.5">
+              {r.v!.toFixed(r.d)}{r.unit}
+            </p>
+            {iv[r.key] != null && (
+              <p className="text-[9px] text-[#86868b] font-data">± {iv[r.key].toFixed(r.d)} · {t('ml.interval90')}</p>
+            )}
+          </div>
+        ))}
+      </div>
+      {phGap && (
+        <p className="text-[11px] text-amber-700 bg-amber-50 rounded-lg px-2.5 py-1.5 font-medium">
+          {t('ml.phDrift', { sensor: sensorPh!.toFixed(2), model: snapshot.predicted_ph!.toFixed(2) })}
+        </p>
+      )}
+      {(sat.ndvi != null || sat.smap_sm_surface != null) && (
+        <p className="text-[10px] text-[#6e6e73] font-medium">
+          {t('ml.satInputs', {
+            ndvi: sat.ndvi?.toFixed(2) ?? '—',
+            smap: sat.smap_sm_surface != null ? (sat.smap_sm_surface * 100).toFixed(1) : '—',
+          })}
+          {snapshot.moisture_source === 'satellite' && ` ${t('ml.moistureFromSat')}`}
+        </p>
+      )}
+      {(snapshot.in_training_domain === false || outOfRange.length > 0) && (
+        <p className="text-[10px] text-[#6e6e73] font-medium leading-relaxed">
+          {snapshot.in_training_domain === false ? t('ml.outOfRegion') : t('ml.outOfRange', { list: outOfRange.join(', ') })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function FeatureSnapshot({ snapshot }: { snapshot: Record<string, unknown> }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -253,6 +323,17 @@ export function MLAnalysisPanel({ fieldId }: MLAnalysisPanelProps) {
               )}
             </div>
           </div>
+        </motion.div>
+      )}
+
+      {data?.feature_snapshot && (
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.03 }}
+          className="rounded-2xl border border-black/5 bg-white p-5 shadow-sm"
+        >
+          <LabEstimates snapshot={data.feature_snapshot as LabSnapshot} />
         </motion.div>
       )}
 

@@ -15,6 +15,7 @@ from sklearn.model_selection import GroupKFold, LeaveOneGroupOut, cross_val_pred
 
 HERE = Path(__file__).resolve().parent
 DATASET = HERE / "soil_dataset.csv"
+SATELLITE = HERE / "site_satellite.csv"
 MODELS_DIR = HERE.parent / "ml_models"
 REPORTS_DIR = HERE / "reports"
 
@@ -59,6 +60,12 @@ def load_dataset() -> pd.DataFrame:
     for col in ["ec", "ec_log", "ec_ds_m"]:
         df[col] = df[col].fillna(df[col].median())
 
+    # Спутник на дату отбора (fetch_site_satellite.py): SMAP L4 и MODIS NDVI
+    sat = pd.read_csv(SATELLITE)
+    df = df.merge(sat, on=["sample_id", "season"], how="left", validate="1:1")
+    for col in SATELLITE_FEATURES:
+        df[col] = df[col].fillna(df[col].median())
+
     return df
 
 
@@ -71,6 +78,9 @@ TERRAIN_FEATURES = ["elevation_m", "latitude", "longitude"]
 SEASON_FEATURES = ["is_september", "doy"]
 CATEGORICAL_FEATURES = ["land_use", "soil_group"]
 BINARY_FEATURES = ["has_solonetz"]
+# NASA SMAP L4 (влажность 0–5 и 0–100 см, м³/м³) и MODIS NDVI (текущий и пик
+# сезона). Доступны приложению по координатам без датчика — см. satellite_service.
+SATELLITE_FEATURES = ["smap_sm_surface", "smap_sm_rootzone", "ndvi", "ndvi_peak"]
 
 
 def encode(df: pd.DataFrame, numeric: list[str],

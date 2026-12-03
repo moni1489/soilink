@@ -23,7 +23,8 @@ from sklearn.model_selection import cross_val_predict
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import (BINARY_FEATURES, CATEGORICAL_FEATURES, CLIMATE_FEATURES,
-                    MODELS_DIR, REPORTS_DIR, SEASON_FEATURES, SENSOR_FEATURES,
+                    MODELS_DIR, REPORTS_DIR, SATELLITE_FEATURES,
+                    SEASON_FEATURES, SENSOR_FEATURES,
                     SOIL_STATE_CLASSES, TERRAIN_FEATURES, add_soil_state_label,
                     classification_metrics, encode, fmt_metrics, load_dataset,
                     loso_cv, regression_metrics, spatial_blocks)
@@ -58,6 +59,18 @@ LEAKAGE = {
 }
 
 
+def score(metrics: dict, task: str) -> float:
+    """
+    Критерий выбора модели: среднее оценок «по точкам» и «по регионам».
+
+    Только LOSO выбирает модели, которые интерполируют между соседними
+    точками транссекта; а поля приложения (ВКО, 82° в.д.) лежат вне его,
+    поэтому перенос на новый регион весит наравне.
+    """
+    key = "R2" if task == "reg" else "macro_F1"
+    return (metrics["by_site"][key] + metrics["by_region"][key]) / 2
+
+
 def evaluate(model, X, y, groups, blocks, task="reg") -> dict:
     """Две схемы валидации: по точкам и по пространственным блокам."""
     metric_fn = regression_metrics if task == "reg" else classification_metrics
@@ -86,8 +99,9 @@ def compare_zoo(name, X, y, groups, blocks, zoo, task="reg") -> tuple[str, dict]
         rows[algo] = res
         print(f"  {algo:<20} по точкам: {fmt_metrics(res['by_site'])}")
         print(f"  {'':<20} по регионам: {fmt_metrics(res['by_region'])}")
-    best = max(rows, key=lambda a: rows[a]["by_site"][key])
-    print(f"\n  -> лучший: {best} ({key}={rows[best]['by_site'][key]:.3f})")
+    best = max(rows, key=lambda a: score(rows[a], task))
+    print(f"\n  -> лучший: {best} ({key} по точкам={rows[best]['by_site'][key]:.3f}, "
+          f"по регионам={rows[best]['by_region'][key]:.3f})")
     return best, {"algorithms": rows, "best": best, "predictions": preds}
 
 
@@ -126,10 +140,33 @@ def run_ga(X, y, groups, task="reg", generations=15):
                       for k, v in best.params.items()}, ga.cfg.history
 
 
+def keep_champion(tag, new_ega, X, y, groups, blocks, task, prev_report):
+    """
+    ГА стохастичен: на другом наборе признаков он может найти решение хуже
+    прошлого. Прошлая лучшая конфигурация (чемпион) переоценивается на
+    текущих данных и остаётся, если новый запуск её не обогнал.
+    """
+    old = prev_report.get(tag, {}).get("ega")
+    if not old or not set(old["features"]) <= set(X.columns):
+        return new_ega
+    mk = make_ga_regressor if task == "reg" else make_ga_classifier
+    res = evaluate(mk(old["params"]), X[old["features"]], y, groups, blocks, task)
+    pred = res.pop("_pred_site")
+    print(f"    чемпион прошлого запуска: {fmt_metrics(res['by_site'])}")
+    if score(res, task) > score(new_ega["metrics"], task):
+        print("    -> остаётся чемпион")
+        return {"features": old["features"], "params": old["params"],
+                "metrics": res, "history": old.get("history", []),
+                "source": "previous run", "_pred": pred}
+    return new_ega
+
+
 # ---------------------------------------------------------------------------
 def main() -> None:
     MODELS_DIR.mkdir(exist_ok=True)
     REPORTS_DIR.mkdir(exist_ok=True)
+    prev_path = REPORTS_DIR / "training_report.json"
+    prev_report = json.loads(prev_path.read_text()) if prev_path.exists() else {}
 
     df = add_soil_state_label(load_dataset())
     groups = df["sample_id"].to_numpy()
@@ -141,7 +178,7 @@ def main() -> None:
     # Влажность предсказывается по климату, рельефу, типу почвы и сезону —
     # то есть по тому, что известно без датчика влаги.
     num_a = (CLIMATE_FEATURES + TERRAIN_FEATURES + SEASON_FEATURES
-             + BINARY_FEATURES + ["bd", "ph_sn", "ec_log"])
+             + BINARY_FEATURES + SATELLITE_FEATURES + ["bd", "ph_sn", "ec_log"])
     Xa = encode(df, num_a, CATEGORICAL_FEATURES)
     ya = df["sm_grav"].to_numpy()
     best_a, res_a = compare_zoo("A. ВЛАЖНОСТЬ ПОЧВЫ (гравиметрическая, %)",
@@ -151,7 +188,7 @@ def main() -> None:
     # Референсная статья предсказывает NPK по температуре, влажности,
     # pH и осадкам. Здесь тот же набор + рельеф/тип почвы/сезон.
     num_b = (SENSOR_FEATURES + CLIMATE_FEATURES + TERRAIN_FEATURES
-             + SEASON_FEATURES + BINARY_FEATURES)
+             + SEASON_FEATURES + BINARY_FEATURES + SATELLITE_FEATURES)
     Xb = encode(df, num_b, CATEGORICAL_FEATURES)
     yb = df["tn"].to_numpy()
     best_b, res_b = compare_zoo("B. ОБЩИЙ АЗОТ (г/кг)", Xb, yb, groups, blocks,
@@ -161,11 +198,13 @@ def main() -> None:
     sel_b, params_b, hist_b = run_ga(Xb, yb, groups, "reg")
     ga_model_b = make_ga_regressor(params_b)
     res_ga_b = evaluate(ga_model_b, Xb[sel_b], yb, groups, blocks, "reg")
-    res_ga_b.pop("_pred_site")
+    pred_ga_b = res_ga_b.pop("_pred_site")
     print(f"    EGA по точкам:   {fmt_metrics(res_ga_b['by_site'])}")
     print(f"    EGA по регионам: {fmt_metrics(res_ga_b['by_region'])}")
     res_b["ega"] = {"features": sel_b, "params": params_b,
-                    "metrics": res_ga_b, "history": hist_b}
+                    "metrics": res_ga_b, "history": hist_b, "_pred": pred_ga_b}
+    res_b["ega"] = keep_champion("nitrogen", res_b["ega"], Xb, yb, groups, blocks,
+                                 "reg", prev_report)
 
     # ---------------- C. Органический углерод ---------------------------
     num_c = num_b
@@ -177,15 +216,17 @@ def main() -> None:
     sel_c, params_c, hist_c = run_ga(Xc, yc, groups, "reg")
     ga_model_c = make_ga_regressor(params_c)
     res_ga_c = evaluate(ga_model_c, Xc[sel_c], yc, groups, blocks, "reg")
-    res_ga_c.pop("_pred_site")
+    pred_ga_c = res_ga_c.pop("_pred_site")
     print(f"    EGA по точкам:   {fmt_metrics(res_ga_c['by_site'])}")
     print(f"    EGA по регионам: {fmt_metrics(res_ga_c['by_region'])}")
     res_c["ega"] = {"features": sel_c, "params": params_c,
-                    "metrics": res_ga_c, "history": hist_c}
+                    "metrics": res_ga_c, "history": hist_c, "_pred": pred_ga_c}
+    res_c["ega"] = keep_champion("carbon", res_c["ega"], Xc, yc, groups, blocks,
+                                 "reg", prev_report)
 
     # ---------------- D. Класс состояния почвы --------------------------
     num_d = (SENSOR_FEATURES + CLIMATE_FEATURES + TERRAIN_FEATURES
-             + SEASON_FEATURES + BINARY_FEATURES)
+             + SEASON_FEATURES + BINARY_FEATURES + SATELLITE_FEATURES)
     Xd = encode(df, num_d, CATEGORICAL_FEATURES)
     yd = df["soil_state_idx"].to_numpy()
     best_d, res_d = compare_zoo("D. КЛАСС СОСТОЯНИЯ ПОЧВЫ (4 класса)",
@@ -211,9 +252,11 @@ def main() -> None:
     print(f"    EGA по точкам:   {fmt_metrics(res_ga_d['by_site'])}")
     print(f"    EGA по регионам: {fmt_metrics(res_ga_d['by_region'])}")
     res_d["ega"] = {"features": sel_d, "params": params_d,
-                    "metrics": res_ga_d, "history": hist_d}
+                    "metrics": res_ga_d, "history": hist_d, "_pred": pred_ga_d}
+    res_d["ega"] = keep_champion("state", res_d["ega"], Xd, yd, groups, blocks,
+                                 "clf", prev_report)
 
-    cm = confusion_matrix(yd, pred_ga_d)
+    cm = confusion_matrix(yd, res_d["ega"]["_pred"])
     print("\n  Матрица ошибок EGA-модели (строки — факт, столбцы — прогноз):")
     print("      " + "".join(f"{c[:9]:>10}" for c in SOIL_STATE_CLASSES))
     for i, c in enumerate(SOIL_STATE_CLASSES):
@@ -227,7 +270,7 @@ def main() -> None:
     # признаки идут TIC и доля карбонатов, плюс органика и обстановка.
     num_e = (["ec_log", "sm_grav", "bd", "tic", "toc", "tn", "carbonate_frac"]
              + CLIMATE_FEATURES + TERRAIN_FEATURES + SEASON_FEATURES
-             + BINARY_FEATURES)
+             + BINARY_FEATURES + SATELLITE_FEATURES)
     Xe = encode(df, num_e, CATEGORICAL_FEATURES)
     ye = df["ph_sn"].to_numpy()
     best_e, res_e = compare_zoo("E. КИСЛОТНОСТЬ pH (солевая вытяжка)",
@@ -239,7 +282,8 @@ def main() -> None:
     # pH-электрод отказал.
     print("\n  --- вариант только на доступных приложению признаках ---")
     num_e_sensor = (["ec_log", "sm_grav", "bd"] + CLIMATE_FEATURES
-                    + TERRAIN_FEATURES + SEASON_FEATURES + BINARY_FEATURES)
+                    + TERRAIN_FEATURES + SEASON_FEATURES + BINARY_FEATURES
+                    + SATELLITE_FEATURES)
     Xe_s = encode(df, num_e_sensor, CATEGORICAL_FEATURES)
     best_es, res_es = compare_zoo("E2. pH БЕЗ ЛАБОРАТОРНОЙ ХИМИИ",
                                   Xe_s, ye, groups, blocks, ph_regressors(), "reg")
@@ -249,20 +293,38 @@ def main() -> None:
     # ---------------- Сохранение артефактов -----------------------------
     print(f"\n{'='*78}\nСОХРАНЕНИЕ АРТЕФАКТОВ -> {MODELS_DIR}\n{'='*78}")
 
-    def pick(res, X, y, task, forced=None):
-        """Берём EGA-вариант, если он не хуже лучшего из зоопарка."""
-        key = "R2" if task == "reg" else "macro_F1"
-        zoo_best = res["algorithms"][res["best"]]["by_site"][key]
-        if "ega" in res and res["ega"]["metrics"]["by_site"][key] >= zoo_best:
+    def zoo_for(tag, task):
+        if tag == "ph":
+            return ph_regressors()
+        return regressors() if task == "reg" else classifiers()
+
+    def pick(tag, res, X, y, task):
+        """Берём EGA-вариант, если он не хуже лучшего из зоопарка.
+        Возвращает ещё и LOSO-прогнозы выбранной модели — из них интервалы."""
+        zoo_best = score(res["algorithms"][res["best"]], task)
+        if "ega" in res and score(res["ega"]["metrics"], task) >= zoo_best:
             feats = res["ega"]["features"]
             mk = make_ga_regressor if task == "reg" else make_ga_classifier
             model = mk(res["ega"]["params"])
-            return model.fit(X[feats], y), feats, "EGA-RandomForest", \
-                res["ega"]["metrics"]["by_site"]
-        name = forced or res["best"]
-        model = (regressors() if task == "reg" else classifiers())[name]
-        return model.fit(X, y), list(X.columns), name, \
-            res["algorithms"][name]["by_site"]
+            return (model.fit(X[feats], y), feats, "EGA-RandomForest",
+                    res["ega"]["metrics"], res["ega"]["_pred"])
+        name = res["best"]
+        model = zoo_for(tag, task)[name]
+        return (model.fit(X, y), list(X.columns), name,
+                res["algorithms"][name], res["predictions"][name])
+
+    def without_satellite(tag, algo, X, y, task, feats):
+        """Абляция: тот же алгоритм на тех же признаках, но без спутника."""
+        base = [f for f in feats if f not in SATELLITE_FEATURES]
+        if algo.startswith("EGA"):
+            mk = make_ga_regressor if task == "reg" else make_ga_classifier
+            ega = {"nitrogen": res_b, "carbon": res_c, "state": res_d}[tag]["ega"]
+            model = mk(ega["params"])
+        else:
+            model = zoo_for(tag, task)[algo]
+        res = evaluate(model, X[base], y, groups, blocks, task)
+        res.pop("_pred_site")
+        return res["by_site"]
 
     artifacts = {}
     for tag, res, X, y, task, fname in [
@@ -272,27 +334,47 @@ def main() -> None:
         ("state",    res_d, Xd, yd, "clf", "soil_state_model.pkl"),
         ("ph",       res_es, Xe_s, ye, "reg", "soil_ph_model.pkl"),
     ]:
-        model, feats, algo, metrics = pick(res, X, y, task)
+        model, feats, algo, metrics, pred = pick(tag, res, X, y, task)
+        no_sat = without_satellite(tag, algo, X, y, task, feats)
         joblib.dump(model, MODELS_DIR / fname)
+        Xf = X[feats]
         meta = {
             "features": feats,
             "algorithm": algo,
             "task": task,
-            "metrics_loso": metrics,
+            "metrics_loso": metrics["by_site"],
+            "metrics_by_region": metrics["by_region"],
+            "metrics_without_satellite": no_sat,
             "target": {"moisture": "sm_grav", "nitrogen": "tn",
                        "carbon": "toc", "state": "soil_state_idx",
                        "ph": "ph_sn"}[tag],
             "n_train": int(len(y)),
             "n_sites": int(df["sample_id"].nunique()),
-            "dataset": "Supplement 2.xlsx (Kazakhstan transect, 2015)",
+            "dataset": "Supplement 2.xlsx (Kazakhstan transect, 2015) + NASA SMAP L4, MODIS NDVI",
+            # Область применимости: диапазон каждого признака в обучении.
+            # Признак вне [min, max] — экстраполяция, доверие ниже.
+            "feature_ranges": {f: [float(Xf[f].min()), float(Xf[f].max())] for f in feats},
+            # Чем заполнить признак, которого нет на инференсе (облака над NDVI,
+            # мёрзлая почва для SMAP): медиана обучающей выборки.
+            "feature_medians": {f: float(Xf[f].median()) for f in feats},
         }
-        if task == "clf":
+        if task == "reg":
+            # Сплит-конформный интервал по LOSO-остаткам: в 90% случаев истинное
+            # значение на новой точке лежит в прогноз ± interval_90.
+            resid = np.abs(np.asarray(y, float) - np.asarray(pred, float))
+            meta["interval_90"] = float(np.quantile(resid, 0.9))
+        else:
             meta["classes"] = SOIL_STATE_CLASSES
         joblib.dump(meta, MODELS_DIR / fname.replace("_model.pkl", "_meta.pkl"))
         artifacts[tag] = {"file": fname, "algorithm": algo,
-                          "n_features": len(feats), "metrics": metrics}
+                          "n_features": len(feats), "features": feats,
+                          "metrics": metrics["by_site"],
+                          "metrics_by_region": metrics["by_region"],
+                          "metrics_without_satellite": no_sat,
+                          "interval_90": meta.get("interval_90")}
         print(f"  {fname:<28} {algo:<22} признаков={len(feats):<3} "
-              f"{fmt_metrics(metrics)}")
+              f"{fmt_metrics(metrics['by_site'])}")
+        print(f"  {'':<28} без спутника: {fmt_metrics(no_sat)}")
 
     RESULTS.update({
         "dataset": {"n_obs": len(df), "n_sites": int(df["sample_id"].nunique()),
@@ -311,6 +393,8 @@ def main() -> None:
 def _clean(res: dict) -> dict:
     """Убираем массивы прогнозов перед сериализацией в JSON."""
     r = {k: v for k, v in res.items() if k != "predictions"}
+    if "ega" in r:
+        r["ega"] = {k: v for k, v in r["ega"].items() if k != "_pred"}
     return r
 
 

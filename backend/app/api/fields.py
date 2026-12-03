@@ -121,6 +121,16 @@ def get_field_scanner(
     from app.services.soilgrid_service import get_soilgrid_all_depths
     return get_soilgrid_all_depths(field.latitude, field.longitude, field.soil_type)
 
+@router.get("/{field_id}/satellite")
+def get_field_satellite(field_id: str, days: int = 60, db: Session = Depends(get_db)):
+    """Спутник (NASA SMAP L4, MODIS NDVI) по полю и сверка с его датчиками."""
+    field = db.query(Field).filter(Field.id == field_id).first()
+    if not field:
+        raise HTTPException(status_code=404, detail="Field not found")
+    from app.services.satellite_service import field_report
+    return field_report(db, field, days=max(14, min(days, 180)))
+
+
 @router.get("/{field_id}/analysis")
 def get_field_analysis(
     field_id: str, 

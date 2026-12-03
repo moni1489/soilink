@@ -8,6 +8,7 @@ import { ComparisonModal } from '@/components/ComparisonModal';
 import { DepthProfileModal } from '@/components/DepthProfileModal';
 import { RecommendationsPanel } from '@/components/RecommendationsPanel';
 import { MLAnalysisPanel } from '@/components/MLAnalysisPanel';
+import { SatellitePanel } from '@/components/SatellitePanel';
 import { WeatherWidget } from '@/components/WeatherWidget';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatDistanceToNowStrict } from 'date-fns';
@@ -41,7 +42,7 @@ function zoneFromSensors(zone: SoilZone, sensors: Sensor[]): SoilZone {
   return { ...zone, healthScore, color: ZONE_COLOR[statusFromScore(healthScore)] };
 }
 
-type Panel = 'map' | 'recommendations' | 'chat' | 'analysis' | 'ml';
+type Panel = 'map' | 'recommendations' | 'chat' | 'analysis' | 'ml' | 'satellite';
 
 export function DashboardPage() {
   const { t } = useTranslation();
@@ -135,6 +136,7 @@ export function DashboardPage() {
     ['recommendations', t('dash.tabInsights')],
     ['ml', t('dash.tabAnalysis')],
     ['analysis', t('dash.tabSoil')],
+    ['satellite', t('dash.satellite')],
     ['chat', t('dash.tabChat')],
   ];
   const lastLabel = fieldStatus.last && formatDistanceToNowStrict(new Date(fieldStatus.last), { addSuffix: true, locale: dateLocale });
@@ -192,6 +194,8 @@ export function DashboardPage() {
               <SoilAnalysisCard fieldId={activeFieldId} />
             ) : tab === 'ml' ? (
               <MLAnalysisPanel fieldId={activeFieldId} />
+            ) : tab === 'satellite' ? (
+              <SatellitePanel key={activeFieldId} fieldId={activeFieldId} />
             ) : (
               <RecommendationsPanel recommendations={activeRecs} />
             )}

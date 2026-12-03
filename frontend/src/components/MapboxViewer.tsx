@@ -18,6 +18,15 @@ const MAP_STYLES: Record<MapMode, string> = {
   satellite: 'mapbox://styles/mapbox/satellite-streets-v12',
 };
 
+// Слои NASA GIBS поверх снимка (как в Furrow): тайлы без ключа, последняя доступная дата
+const GIBS = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best';
+const NASA_LAYERS = {
+  none: null,
+  ndvi: { id: 'MODIS_Terra_L3_NDVI_16Day', tms: 'GoogleMapsCompatible_Level9', max: 9 },
+  smap: { id: 'SMAP_L4_Analyzed_Root_Zone_Soil_Moisture', tms: 'GoogleMapsCompatible_Level6', max: 6 },
+} as const;
+type NasaLayer = keyof typeof NASA_LAYERS;
+
 const ZONE_COLORS: Record<string, string> = {
   green: '#2fa84f',
   yellow: '#f3b32a',
@@ -49,6 +58,8 @@ export function MapboxViewer({
   // на телефоне легенда закрывала бы полкарты — открывается по тапу
   const [legendOpen, setLegendOpen] = useState(() => window.innerWidth >= 768);
   const [sat, setSat] = useState<{ key: string; fn: Greenness } | null>(null);
+  const [nasaLayer, setNasaLayer] = useState<NasaLayer>('ndvi');
+  const nasa = mapMode === 'satellite' ? NASA_LAYERS[nasaLayer] : null;
 
   const isHeatmap = mapMode === 'heatmap';
   const points = useMemo(() => heatPoints(sensors, metric), [sensors, metric]);
@@ -143,6 +154,14 @@ export function MapboxViewer({
         {raster && (
           <Source id="interp-src" type="image" url={raster.url} coordinates={raster.coordinates}>
             <Layer id="interp-layer" type="raster" paint={{ 'raster-opacity': 1, 'raster-fade-duration': 0, 'raster-resampling': 'nearest' }} />
+          </Source>
+        )}
+
+        {nasa && (
+          <Source key={nasa.id} id="nasa-src" type="raster" tileSize={256} maxzoom={nasa.max}
+            tiles={[`${GIBS}/${nasa.id}/default/default/${nasa.tms}/{z}/{y}/{x}.png`]}
+            attribution="NASA GIBS">
+            <Layer id="nasa-layer" type="raster" paint={{ 'raster-opacity': 0.65 }} />
           </Source>
         )}
 
@@ -266,6 +285,17 @@ export function MapboxViewer({
           style={{ left: hover.x + 14, top: hover.y + 14 }}
         >
           ≈ {formatMetric(metric, hover.value)} · {t('map.nearest', { m: Math.round(hover.nearest) })}
+        </div>
+      )}
+
+      {mapMode === 'satellite' && (
+        <div className="absolute z-10 bottom-8 right-4 bg-white/95 backdrop-blur-xl border border-black/5 rounded-xl shadow-pro px-3 py-2.5 flex flex-col gap-1">
+          <span className="text-[10px] font-semibold text-[#86868b]">{t('map.nasaLayer')}</span>
+          <select value={nasaLayer} onChange={e => setNasaLayer(e.target.value as NasaLayer)}
+            className="px-2.5 py-1.5 rounded-lg border border-black/10 bg-white text-[12px] font-semibold outline-none">
+            {(Object.keys(NASA_LAYERS) as NasaLayer[]).map(k => <option key={k} value={k}>{t(`map.nasa.${k}`)}</option>)}
+          </select>
+          {nasa && <p className="text-[9.5px] text-[#86868b] max-w-[200px] leading-snug">{t(`map.nasaHint.${nasaLayer}`)}</p>}
         </div>
       )}
 

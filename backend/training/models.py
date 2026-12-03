@@ -16,7 +16,8 @@
 oversubscription и замедляет обучение в разы.
 """
 from sklearn.ensemble import (GradientBoostingRegressor, RandomForestClassifier,
-                              RandomForestRegressor, StackingRegressor)
+                              RandomForestRegressor, StackingRegressor,
+                              VotingClassifier, VotingRegressor)
 from sklearn.linear_model import LogisticRegression, LinearRegression, Ridge
 from sklearn.neural_network import MLPRegressor
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
@@ -36,7 +37,7 @@ def _scaled(estimator):
 
 
 def regressors() -> dict:
-    return {
+    zoo = {
         "LinearRegression": _scaled(LinearRegression()),
         "Ridge": _scaled(Ridge(alpha=10.0, random_state=RANDOM_STATE)),
         "DecisionTree": DecisionTreeRegressor(
@@ -51,6 +52,12 @@ def regressors() -> dict:
             reg_lambda=5.0, reg_alpha=0.5, min_child_weight=3,
             random_state=RANDOM_STATE, n_jobs=1, verbosity=0),
     }
+    # Бленд: среднее деревьев, бустинга и линейной модели. Их ошибки на n=80
+    # слабо коррелируют (Ridge экстраполирует, деревья — нет), поэтому среднее
+    # обычно устойчивее лучшей одиночной модели, особенно по регионам.
+    zoo["Blend"] = VotingRegressor([
+        ("rf", zoo["RandomForest"]), ("xgb", zoo["XGBoost"]), ("ridge", zoo["Ridge"])])
+    return zoo
 
 
 def ph_regressors() -> dict:
@@ -89,7 +96,7 @@ def ph_regressors() -> dict:
 
 
 def classifiers() -> dict:
-    return {
+    zoo = {
         "LogisticRegression": _scaled(LogisticRegression(
             C=1.0, max_iter=2000, random_state=RANDOM_STATE)),
         "DecisionTree": DecisionTreeClassifier(
@@ -106,6 +113,10 @@ def classifiers() -> dict:
             reg_lambda=5.0, min_child_weight=2,
             random_state=RANDOM_STATE, n_jobs=1, verbosity=0),
     }
+    zoo["Blend"] = VotingClassifier([
+        ("rf", zoo["RandomForest"]), ("xgb", zoo["XGBoost"]),
+        ("lr", zoo["LogisticRegression"])], voting="soft")
+    return zoo
 
 
 # Пространства гиперпараметров для генетического алгоритма

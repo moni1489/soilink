@@ -7,6 +7,7 @@ from app.ml.inference import predict_crop, predict_fertilizer_ml
 from app.ml import soil_models
 from app.services.feature_service import build_crop_features, build_fertilizer_features
 from app.services.climate_service import get_climate
+from app.services import satellite_service
 from app.utils.rules import rule_based_fertilizer
 
 
@@ -50,15 +51,34 @@ def run_inference(db: Session, field_id: str, sensor_id: str | None = None) -> P
     # (Supplement 2, транссект по Казахстану). Им нужны климатические нормы
     # по координатам поля — те же, что использовались при обучении.
     climate = get_climate(field.latitude, field.longitude)
+
+    # Спутник по координатам поля на дату показания: те же признаки, что видели
+    # модели при обучении (SMAP L4 + MODIS NDVI). Без координат — пусто,
+    # модели возьмут медианы обучения.
+    when = reading.timestamp.date() if reading.timestamp else None
+    satellite = (satellite_service.features_at(field.latitude, field.longitude, when)
+                 if field.latitude is not None and field.longitude is not None and when else {})
+
+    # Датчик меряет объёмную влажность (%), модели обучены на гравиметрической:
+    # sm_grav = sm_vol / плотность. Датчик молчит — берём SMAP 0–5 см
+    # (9-км пиксель: грубо, но лучше медианы, и источник помечается).
+    bd = soilgrid.get("bdod", 135) / 100.0
+    moisture_vol, moisture_source = reading.soil_moisture, "sensor"
+    if moisture_vol is None and satellite.get("smap_sm_surface") is not None:
+        moisture_vol, moisture_source = satellite["smap_sm_surface"] * 100, "satellite"
+    sm_grav = moisture_vol / bd if moisture_vol is not None else None
+
     soil_features = soil_models.build_features(
         ph=reading.ph,
         electrical_conductivity=reading.electrical_conductivity,
-        soil_moisture=reading.soil_moisture,
+        soil_moisture=sm_grav,
         soilgrid=soilgrid,
         climate=climate,
         latitude=field.latitude,
         longitude=field.longitude,
         crop_type=field.crop_type,
+        when=reading.timestamp,
+        satellite=satellite,
     )
 
     state_result = soil_models.predict_soil_state(soil_features)
@@ -69,8 +89,13 @@ def run_inference(db: Session, field_id: str, sensor_id: str | None = None) -> P
     # признаки экстраполируются, поэтому доверие к прогнозу снижается.
     # Прогноз не выбрасывается — он помечается, решение остаётся за фронтендом.
     in_domain = soil_models.in_training_domain(field.latitude, field.longitude)
+    out_of_range = soil_models.out_of_range_features(soil_features)
     if soil_state_conf is not None and not in_domain:
         soil_state_conf *= 0.5
+    elif soil_state_conf is not None and out_of_range:
+        # Каждый признак вне диапазона обучения — экстраполяция; штраф мягче,
+        # чем за выход из региона, но растёт с числом таких признаков.
+        soil_state_conf *= max(0.5, 1 - 0.1 * len(out_of_range))
 
     prediction = Prediction(
         field_id=field_id,
@@ -99,6 +124,11 @@ def run_inference(db: Session, field_id: str, sensor_id: str | None = None) -> P
             # датчика — независимый сигнал о возможном дрейфе электрода.
             "predicted_ph": soil_models.predict_ph(soil_features),
             "in_training_domain": in_domain,
+            "out_of_range_features": out_of_range,
+            "imputed_features": soil_models.imputed_features(soil_features),
+            "prediction_intervals_90": soil_models.intervals_90(),
+            "satellite": satellite,
+            "moisture_source": moisture_source,
         },
     )
     db.add(prediction)

@@ -276,7 +276,17 @@
     "detailSat": "detail from satellite imagery",
     "detailSensors": "interpolated from sensors",
     "legendHide": "hide legend",
-    "legendShow": "show legend"
+    "legendShow": "show legend",
+    "nasaLayer": "NASA layer",
+    "nasa": {
+      "none": "Imagery only",
+      "ndvi": "MODIS NDVI, 16-day",
+      "smap": "SMAP root-zone moisture"
+    },
+    "nasaHint": {
+      "ndvi": "Green means active vegetation. 250 m pixels.",
+      "smap": "Blue is wetter. 9 km pixels: the region, not the field."
+    }
   },
   "rec": {
     "priority": "PRIORITY",
@@ -427,7 +437,7 @@
     "recalcHint": "Update the prediction using the latest sensor readings",
     "recalc": "Recalculate ML",
     "inference": "Inference...",
-    "modelsNote": "Models: crop (RF), fertilizer (RF), soil_state — SoilLink v4",
+    "modelsNote": "Models: Supplement 2 (80 samples) + NASA SMAP L4 and MODIS NDVI; intervals from LOSO residuals",
     "lastForecast": "Last prediction: {{date}}",
     "cardTitle": "ML model predictions",
     "fiveModels": "5 MODELS",
@@ -466,7 +476,13 @@
       "dap": "Diammophos (DAP)",
       "17-17-17": "Nitroammophoska (NPK 17-17-17)",
       "20-20": "Ammophos 20-20"
-    }
+    },
+    "interval90": "90% interval",
+    "phDrift": "Sensor pH {{sensor}} is outside the model interval ({{model}}): the electrode may be drifting; check calibration.",
+    "satInputs": "Satellite inputs: NDVI {{ndvi}}, SMAP 0–5 cm {{smap}}%.",
+    "moistureFromSat": "The moisture sensor was silent, so SMAP moisture was used.",
+    "outOfRegion": "The field is outside the transect the models were trained on (Kazakhstan, 69–75° E): confidence is reduced.",
+    "outOfRange": "Features outside the training range: {{list}}. This is extrapolation; confidence is reduced."
   },
   "export": {
     "title": "Data export",
@@ -749,5 +765,46 @@
     "serverError": "Server unavailable. Try again later.",
     "noAccount": "No access? Learn about us and book a demo at",
     "signOut": "Sign out of account"
+  },
+  "sat": {
+    "title": "Satellite monitoring",
+    "loading": "Loading NASA imagery — the first request for a field takes up to 20 seconds…",
+    "error": "Could not load satellite data",
+    "noCoordinates": "The field has no coordinates to match satellite data to",
+    "smap_surface": "SMAP 0–5 cm",
+    "smap_rootzone": "SMAP 0–100 cm",
+    "volumetric": "volumetric moisture",
+    "composite": "composite of {{date}}",
+    "ndviPeak": "NDVI peak",
+    "last12m": "last 12 months",
+    "smapTitle": "SMAP moisture, last {{days}} days",
+    "ndviTitle": "NDVI, last 12 months (MODIS, 250 m)",
+    "compareTitle": "Sensors vs satellite",
+    "compareHint": "A SMAP pixel is {{km}} km: it is not your field's moisture. We compare dynamics and a steady offset, not absolute values.",
+    "noSensorData": "No moisture readings from this field's sensors in the last {{days}} days",
+    "sensor": "Sensor",
+    "depth": "depth {{cm}} cm",
+    "depthUnknown": "depth not set",
+    "daysWithData": "days with data: {{n}}",
+    "pairs": "Pairs",
+    "pairsHint": "Days with both a sensor reading and SMAP",
+    "r": "r",
+    "rHint": "Correlation of the series (the shared seasonal trend inflates it)",
+    "rChange": "r Δ",
+    "rChangeHint": "Correlation of day-to-day changes: the stricter test",
+    "bias": "Bias, %",
+    "biasHint": "Median of sensor − SMAP, volumetric %",
+    "insufficientBody": "Matching days: {{n}}. The check needs at least 7 days of readings in the period.",
+    "verdict": {
+      "agree": "Agrees",
+      "offset": "Offset",
+      "diverge": "Diverges",
+      "insufficient": "Too little data"
+    },
+    "verdictBody": {
+      "agree": "Sensor and satellite agree in dynamics and level (RMSE {{rmse}}%). The readings can be trusted.",
+      "offset": "The dynamics match but the sensor is offset. Possible calibration correction: {{offset}}%. In a low spot or an irrigated field the offset may be real.",
+      "diverge": "The sensor's dynamics do not match the satellite. Check installation and soil contact; irrigation or a local feature of the field can also cause this."
+    }
   }
 }

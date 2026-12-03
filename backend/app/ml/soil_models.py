@@ -18,6 +18,11 @@
 географические признаки экстраполируются, и прогноз недостоверен.
 Вместо тихой выдачи неправильного ответа возвращается пометка о том,
 что точка вне области обучения.
+
+Спутниковые признаки (NASA SMAP L4, MODIS NDVI) берутся по координатам поля
+на дату прогноза — так же, как при обучении (training/fetch_site_satellite.py).
+Чего нет на инференсе (облака, снег, сеть), заполняется медианой обучения
+из meta["feature_medians"] и попадает в список imputed_features().
 """
 
 import math
@@ -67,7 +72,7 @@ def reset_cache() -> None:
 
 
 # --- Перевод данных приложения в признаки обучающего датасета -------------
-def _soil_group_from_soilgrid(soilgrid: dict, ph: float) -> str:
+def _soil_group_from_soilgrid(soilgrid: dict, ph: Optional[float]) -> str:
     """
     Группа почв WRB по данным SoilGrids.
 
@@ -82,7 +87,7 @@ def _soil_group_from_soilgrid(soilgrid: dict, ph: float) -> str:
 
     if sand > 700:
         return "arenosol"
-    if ph > 8.5:
+    if ph is not None and ph > 8.5:
         return "saline"
     if soc >= 30:
         return "chernozem"
@@ -97,22 +102,24 @@ def _land_use_from_field(crop_type: Optional[str]) -> str:
 
 
 def build_features(
-    ph: float,
-    electrical_conductivity: float,   # дСм/м, как в показаниях датчика
-    soil_moisture: float,             # %
+    ph: Optional[float],
+    electrical_conductivity: Optional[float],   # дСм/м, как в показаниях датчика
+    soil_moisture: Optional[float],             # гравиметрическая, %
     soilgrid: dict,
     climate: dict,
     latitude: Optional[float],
     longitude: Optional[float],
     crop_type: Optional[str] = None,
     when: Optional[datetime] = None,
+    satellite: Optional[dict] = None,
 ) -> dict:
     """Полный словарь признаков в том виде, в каком их видели модели."""
     when = when or datetime.now(timezone.utc)
 
     # EC в датасете хранится в мкСм/см и логарифмируется: разброс от 60
     # до 9000 мкСм/см, без лога одна солончаковая точка перетягивает шкалу.
-    ec_us_cm = max(electrical_conductivity * 1000.0, 1.0)
+    ec_log = (math.log10(max(electrical_conductivity * 1000.0, 1.0))
+              if electrical_conductivity is not None else None)
 
     # SoilGrids отдаёт плотность в сг/см3, модель обучена на г/см3
     bd = soilgrid.get("bdod", 135) / 100.0
@@ -122,7 +129,7 @@ def build_features(
 
     features = {
         "ph_sn": ph,
-        "ec_log": math.log10(ec_us_cm),
+        "ec_log": ec_log,
         "sm_grav": soil_moisture,
         "bd": bd,
         "precip_mm": climate["precip_mm"],
@@ -135,6 +142,9 @@ def build_features(
         "doy": when.timetuple().tm_yday,
         "has_solonetz": 1 if soil_group == "saline" else 0,
     }
+    # None остаётся None: _row заменит его медианой обучения
+    for key in ("smap_sm_surface", "smap_sm_rootzone", "ndvi", "ndvi_peak"):
+        features[key] = (satellite or {}).get(key)
     for value in ["barren land", "crop cover", "grass cover",
                   "shrub cover", "tree cover"]:
         features[f"land_use_{value}"] = 1.0 if land_use == value else 0.0
@@ -156,11 +166,49 @@ def in_training_domain(latitude: Optional[float],
 
 
 def _row(features: dict, meta: dict) -> pd.DataFrame:
-    """Срез признаков строго в том порядке, в каком обучалась модель."""
-    missing = [f for f in meta["features"] if f not in features]
-    if missing:
-        raise KeyError(f"Не хватает признаков для модели: {missing}")
-    return pd.DataFrame([{f: features[f] for f in meta["features"]}])[meta["features"]]
+    """Срез признаков строго в том порядке, в каком обучалась модель.
+    Пустые значения заполняются медианой обучения (если она есть в meta)."""
+    medians = meta.get("feature_medians", {})
+    row = {}
+    for f in meta["features"]:
+        v = features.get(f)
+        if v is None:
+            if f not in medians:
+                raise KeyError(f"Не хватает признака для модели: {f}")
+            v = medians[f]
+        row[f] = v
+    return pd.DataFrame([row])[meta["features"]]
+
+
+def imputed_features(features: dict) -> list[str]:
+    """Признаки, которые модели получили медианой вместо реального значения."""
+    load_models()
+    used = {f for _, meta in _MODELS.values() for f in meta["features"]}
+    return sorted(f for f in used if features.get(f) is None)
+
+
+def out_of_range_features(features: dict) -> list[str]:
+    """
+    Признаки вне диапазона обучения — точная версия проверки области.
+
+    Bbox ловит только географию; здесь видно и остальное: засолённость выше
+    любой обучающей точки, декабрь при обучении на мае–сентябре и т.п.
+    """
+    load_models()
+    out = set()
+    for _, meta in _MODELS.values():
+        for f, (lo, hi) in meta.get("feature_ranges", {}).items():
+            v = features.get(f)
+            if v is not None and not lo <= v <= hi:
+                out.add(f)
+    return sorted(out)
+
+
+def intervals_90() -> dict[str, float]:
+    """Полуширина 90%-интервала прогноза по каждой регрессии (из LOSO-остатков)."""
+    load_models()
+    return {name: meta["interval_90"] for name, (_, meta) in _MODELS.items()
+            if "interval_90" in meta}
 
 
 # --- Публичные предсказания ----------------------------------------------
@@ -228,6 +276,11 @@ def model_info() -> dict:
             "algorithm": meta.get("algorithm"),
             "n_features": len(meta.get("features", [])),
             "metrics_loso": meta.get("metrics_loso"),
+            "metrics_by_region": meta.get("metrics_by_region"),
+            "metrics_without_satellite": meta.get("metrics_without_satellite"),
+            "interval_90": meta.get("interval_90"),
+            "uses_satellite": any(f in meta.get("features", []) for f in
+                                  ("smap_sm_surface", "smap_sm_rootzone", "ndvi", "ndvi_peak")),
             "target": meta.get("target"),
             "n_train": meta.get("n_train"),
         }
