@@ -1,6 +1,7 @@
 """
-Демо-режим датчика SL-0001: пока ему не прописан DevEUI (к хабу не подключён),
-бэкенд пишет показания так, будто датчик стоит в теплице в горшке с томатами.
+Демо-режим датчика SL-0001: пока с хаба не пришло ни одного настоящего пакета
+(DevEUI может быть уже вписан), бэкенд пишет показания так, будто датчик стоит
+в теплице НИШ в горшке с томатами.
 
 Модель простая и детерминированная (одно и то же время — одно и то же значение):
   влажность   — полив раз в 2 дня в 08:00 до ~38 %, потом подсыхание к ~24 %
@@ -8,8 +9,8 @@
   pH          — ~6.5, после подкормки (раз в неделю) проседает на 0.15
   EC          — ~0.9 мСм/см, подкормка поднимает до ~1.4, при подсыхании растёт
 
-Как только DevEUI вписан, демо прекращается, а его показания удаляются
-(api/sensors.py), чтобы не смешиваться с настоящими.
+С первым настоящим пакетом демо прекращается, а его показания удаляются,
+чтобы не смешиваться с настоящими.
 """
 import logging
 import math
@@ -21,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from app.core.db import SessionLocal
 from app.models.reading import SensorReading
 from app.models.sensor import Sensor
+from sqlalchemy import or_
 
 SENSOR_ID = "SL-0001"
 DEMO_TAG = "demo: greenhouse tomatoes"
@@ -58,7 +60,14 @@ def greenhouse_reading(ts: datetime) -> dict:
 def fill(db) -> int:
     """Дописывает демо-показания от последнего до текущего момента. Возвращает число строк."""
     sensor = db.get(Sensor, SENSOR_ID)
-    if sensor is None or sensor.dev_eui:
+    if sensor is None:
+        return 0
+    mine = db.query(SensorReading).filter(SensorReading.sensor_id == SENSOR_ID)
+    if mine.filter(or_(SensorReading.gas_composition.is_(None),
+                       SensorReading.gas_composition != DEMO_TAG)).first():
+        # Пришли настоящие пакеты — демо больше не нужно
+        mine.filter(SensorReading.gas_composition == DEMO_TAG).delete()
+        db.commit()
         return 0
     now = datetime.now(timezone.utc)
     last = (db.query(SensorReading.timestamp)

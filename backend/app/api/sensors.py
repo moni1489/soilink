@@ -87,11 +87,6 @@ def _set_eui(db: Session, sensor: Sensor, eui: Optional[str]):
     if eui and db.query(Sensor).filter(Sensor.dev_eui == eui, Sensor.id != sensor.id).first():
         raise HTTPException(status_code=409, detail="DevEUI already registered")
     sensor.dev_eui = eui
-    if eui:
-        # Настоящий датчик подключён — демо-показания (теплица) больше не нужны
-        from app.services.demo_sensor import DEMO_TAG
-        db.query(SensorReading).filter(SensorReading.sensor_id == sensor.id,
-                                       SensorReading.gas_composition == DEMO_TAG).delete()
 
 
 @router.get("", response_model=list[SensorOut])

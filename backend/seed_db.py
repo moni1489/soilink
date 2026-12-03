@@ -22,6 +22,8 @@ def seed():
     initial_fields = [
         {"id": "f-1", "name": "УКГ — Тишинское поле", "latitude": 49.9791, "longitude": 82.3650, "area_hectares": 550},
         {"id": "f-2", "name": "УКГ — Усть-Тарханское поле", "latitude": 49.9650, "longitude": 82.3817, "area_hectares": 115},
+        {"id": "nis-greenhouse", "name": "Теплица НИШ", "latitude": 49.96909, "longitude": 82.36571,
+         "area_hectares": 0.01, "crop_type": "Tomato"},
         {"id": "field-1", "name": "North Sector", "latitude": 51.5074, "longitude": -0.1278, "area_hectares": 12.5},
     ]
     for f_info in initial_fields:
@@ -88,12 +90,19 @@ def seed():
     # 4. Реальный датчик — DevEUI вписывается на его странице при подключении к хабу
     if not db.get(Sensor, "SL-0001"):
         db.add(Sensor(
-            id="SL-0001", name="Датчик почвы №1", field_id="f-1",
+            id="SL-0001", name="Датчик почвы №1", field_id="nis-greenhouse",
             model="Soil 4-in-1 (T · VWC · EC · pH), LoRaWAN", depth_cm=20,
             latitude=49.96909, longitude=82.36571,
         ))
         db.commit()
         print("Registered real sensor SL-0001")
+    # Раньше датчик числился на Тишинском поле — переносим в теплицу вместе с показаниями
+    s = db.get(Sensor, "SL-0001")
+    if s.field_id == "f-1":
+        s.field_id = "nis-greenhouse"
+        db.query(SensorReading).filter(SensorReading.sensor_id == "SL-0001").update({"field_id": "nis-greenhouse"})
+        db.commit()
+        print("Moved SL-0001 to nis-greenhouse")
 
     db.close()
     print("Database seeded successfully and verified!")

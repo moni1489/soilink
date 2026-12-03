@@ -589,6 +589,10 @@
       "f-2": {
         "name": "Oskemen — Ust-Tarkhan field",
         "short": "Ust-Tarkhan field"
+      },
+      "nis-greenhouse": {
+        "name": "NIS greenhouse",
+        "short": "NIS greenhouse"
       }
     },
     "zones": {

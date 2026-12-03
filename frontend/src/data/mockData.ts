@@ -21,6 +21,15 @@ export const fields: Field[] = [
     center: { latitude: 49.9650, longitude: 82.3817 },
     boundary: [],
   },
+  {
+    // Пилотный датчик SL-0001 стоит в теплице, а не на пашне
+    id: 'nis-greenhouse',
+    nameKey: 'data.fields.nis-greenhouse.name',
+    shortKey: 'data.fields.nis-greenhouse.short',
+    areaHectares: 0.01,
+    center: { latitude: 49.96909, longitude: 82.36571 },
+    boundary: [],
+  },
 ];
 
 export const weather: Record<string, WeatherData> = {
