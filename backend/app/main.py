@@ -8,6 +8,7 @@ from app.core.db import create_tables
 from app.core.config import settings
 from app.api import readings, fields, predictions, recommendations, chat, sensors, auth
 from app.core.security import require_session
+from app.services import demo_sensor
 
 app = FastAPI(title="SoiLink Backend", version="0.1.0")
 
@@ -35,6 +36,7 @@ app.include_router(auth.router)
 def on_startup():
     create_tables()
     auth.bootstrap_admin()
+    demo_sensor.start()
 
 
 @app.get("/health")
