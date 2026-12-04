@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from datetime import datetime
 from typing import Optional
 from sqlalchemy.orm import Session
 
@@ -129,6 +130,16 @@ def get_field_satellite(field_id: str, days: int = 60, db: Session = Depends(get
         raise HTTPException(status_code=404, detail="Field not found")
     from app.services.satellite_service import field_report
     return field_report(db, field, days=max(14, min(days, 180)))
+
+
+@router.get("/{field_id}/work-check")
+def get_work_check(field_id: str, kind: str, at: datetime, db: Session = Depends(get_db)):
+    """Подтвердили ли датчик и спутник работу (water | fertilizer | protection) около времени at."""
+    field = db.query(Field).filter(Field.id == field_id).first()
+    if not field:
+        raise HTTPException(status_code=404, detail="Field not found")
+    from app.services.work_check import check
+    return check(db, field, kind, at)
 
 
 @router.get("/{field_id}/analysis")

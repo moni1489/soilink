@@ -810,5 +810,35 @@
       "offset": "The dynamics match but the sensor is offset. Possible calibration correction: {{offset}}%. In a low spot or an irrigated field the offset may be real.",
       "diverge": "The sensor's dynamics do not match the satellite. Check installation and soil contact; irrigation or a local feature of the field can also cause this."
     }
+  },
+  "check": {
+    "moisture": "moisture {{before}} → {{after}}%",
+    "ec": "EC {{before}} → {{after}} mS/cm",
+    "sensor": {
+      "confirmed": {
+        "water": "✓ Sensor confirmed watering",
+        "fertilizer": "✓ Sensor confirmed feeding",
+        "any": "✓ Sensor confirmed"
+      },
+      "not_confirmed": {
+        "water": "✕ Sensor saw no watering",
+        "fertilizer": "✕ Sensor saw no feeding (dry fertilizer shows after rain or watering)",
+        "any": "✕ Sensor did not confirm"
+      },
+      "no_data": {
+        "any": "No sensor data for this time"
+      },
+      "no_sensor": {
+        "any": "No sensor on this field to check the work"
+      },
+      "unsupported": {
+        "any": "A soil sensor cannot check crop protection"
+      }
+    },
+    "sat": {
+      "vegetation": "✓ Satellite: field is growing, peak NDVI {{ndvi}}",
+      "no_vegetation": "✕ Satellite: no vegetation (NDVI {{ndvi}}), field looks untreated",
+      "off_season": "Satellite: off season, peak NDVI in {{season}}: {{ndvi}}"
+    }
   }
 }

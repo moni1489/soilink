@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   format, startOfToday, addDays, startOfWeek, eachDayOfInterval,
@@ -323,12 +323,65 @@ function TaskCard({ task, index, onUpdate, onDelete }: {
           )}
         </div>
       )}
+      <WorkCheck task={task} />
       {task.confirmedAt && (
         <p className="mt-2 text-[11px] font-semibold text-green-600 flex items-center gap-1.5">
           {t('schedule.confirmedAt', { date: format(task.confirmedAt, 'd MMM, HH:mm', { locale: dateLocale }) })}
         </p>
       )}
     </motion.div>
+  );
+}
+
+interface CheckResult {
+  sensor: { status: string; metric?: string; before?: number; after?: number };
+  satellite: { status: string; ndvi_peak?: number; season?: number };
+}
+
+const CHECK_TINT: Record<string, string> = {
+  confirmed: 'text-green-600', vegetation: 'text-green-600',
+  not_confirmed: 'text-red-600', no_vegetation: 'text-red-600',
+};
+// Спутник по мелким полям и без данных — молчит, чтобы не шуметь
+const SAT_SHOWN = ['vegetation', 'no_vegetation', 'off_season'];
+
+/** Сверка задачи с датчиком и спутником: подтвердилась ли работа на самом деле */
+function WorkCheck({ task }: { task: WateringEvent }) {
+  const { t } = useTranslation();
+  const [res, setRes] = useState<CheckResult | null>(null);
+  const at = task.date.toISOString();
+
+  useEffect(() => {
+    // Будущие задачи проверять рано
+    if (new Date(at).getTime() > Date.now()) return;
+    let alive = true;
+    const q = new URLSearchParams({ kind: task.type, at });
+    fetch(`${import.meta.env.VITE_API_URL || ''}/api/fields/${task.fieldId}/work-check?${q}`)
+      .then(r => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then(json => { if (alive) setRes(json); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [task.fieldId, task.type, at]);
+
+  if (!res) return null;
+  const { sensor, satellite } = res;
+  const isEc = sensor.metric === 'electrical_conductivity';
+  const fmt = (v?: number) => (v ?? 0).toFixed(isEc ? 2 : 0).replace('.', ',');
+  const values = sensor.before !== undefined
+    ? t(isEc ? 'check.ec' : 'check.moisture', { before: fmt(sensor.before), after: fmt(sensor.after) })
+    : '';
+  return (
+    <div className="mt-2 flex flex-col gap-0.5 text-[11px] font-semibold">
+      <p className={CHECK_TINT[sensor.status] ?? 'text-[#86868b]'}>
+        {t(`check.sensor.${sensor.status}.${task.type}`, { defaultValue: t(`check.sensor.${sensor.status}.any`) })}
+        {values && ` · ${values}`}
+      </p>
+      {SAT_SHOWN.includes(satellite.status) && (
+        <p className={CHECK_TINT[satellite.status] ?? 'text-[#86868b]'}>
+          {t(`check.sat.${satellite.status}`, { ndvi: satellite.ndvi_peak?.toFixed(2).replace('.', ','), season: satellite.season })}
+        </p>
+      )}
+    </div>
   );
 }
 
